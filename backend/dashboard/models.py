@@ -6,7 +6,7 @@ import uuid
 class Business(models.Model):
     PLAN_CHOICES = [('Basic', 'Basic'), ('Pro', 'Pro'), ('Enterprise', 'Enterprise')]
     name = models.CharField(max_length=255)
-    address = models.TextField()
+    address = models.TextField(blank=True, default='')          # FIXED: allow blank
     website = models.URLField(blank=True, null=True)
     phone_number = models.CharField(max_length=20, blank=True, null=True)
     description = models.TextField(blank=True, null=True)
@@ -28,6 +28,7 @@ class Business(models.Model):
         verbose_name_plural = "Businesses"
         ordering = ['-created_at']
 
+
 class TeamMember(models.Model):
     ROLE_CHOICES = [('Owner', 'Owner'), ('Editor', 'Editor'), ('Viewer', 'Viewer')]
     business = models.ForeignKey(Business, on_delete=models.CASCADE, related_name='team_members')
@@ -40,6 +41,7 @@ class TeamMember(models.Model):
 
     def __str__(self):
         return f"{self.user.email} ({self.role})"
+
 
 class Campaign(models.Model):
     STATUS_CHOICES = [('active', 'Active'), ('draft', 'Draft'), ('ended', 'Ended')]
@@ -68,6 +70,7 @@ class Campaign(models.Model):
     class Meta:
         ordering = ['-created_at']
 
+
 class LoyaltyProgram(models.Model):
     TYPE_CHOICES = [
         ('stamps', 'Stamps'), ('coupons', 'Coupons'), ('cashback', 'Cashback'),
@@ -89,6 +92,7 @@ class LoyaltyProgram(models.Model):
     class Meta:
         ordering = ['-created_at']
 
+
 class Route(models.Model):
     STATUS_CHOICES = [('active', 'Active'), ('draft', 'Draft')]
     business = models.ForeignKey(Business, on_delete=models.CASCADE, related_name='routes')
@@ -107,6 +111,7 @@ class Route(models.Model):
     class Meta:
         ordering = ['name']
 
+
 class Asset(models.Model):
     business = models.ForeignKey(Business, on_delete=models.CASCADE, related_name='assets')
     name = models.CharField(max_length=255)
@@ -121,10 +126,11 @@ class Asset(models.Model):
     class Meta:
         ordering = ['-name']
 
+
 class BusinessCustomer(models.Model):
     SEGMENT_CHOICES = [('new', 'New'), ('silver', 'Silver'), ('gold', 'Gold')]
     business = models.ForeignKey(Business, on_delete=models.CASCADE, related_name='customers')
-    user_id = models.CharField(max_length=50)
+    user_id = models.CharField(max_length=50)   # stores str(request.user.id)
     visits = models.IntegerField(default=0)
     points = models.IntegerField(default=0)
     total_spent = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
@@ -138,6 +144,7 @@ class BusinessCustomer(models.Model):
     def __str__(self):
         return f"{self.user_id} ({self.business.name})"
 
+
 class StampCard(models.Model):
     customer = models.ForeignKey(BusinessCustomer, on_delete=models.CASCADE, related_name='stamp_cards')
     program = models.ForeignKey(LoyaltyProgram, on_delete=models.CASCADE)
@@ -146,6 +153,7 @@ class StampCard(models.Model):
 
     class Meta:
         ordering = ['-last_updated']
+
 
 class RouteProgress(models.Model):
     customer = models.ForeignKey(BusinessCustomer, on_delete=models.CASCADE, related_name='route_progress')
@@ -156,6 +164,7 @@ class RouteProgress(models.Model):
 
     class Meta:
         ordering = ['-last_updated']
+
 
 class Redemption(models.Model):
     business = models.ForeignKey(Business, on_delete=models.CASCADE, related_name='redemptions')
@@ -172,6 +181,7 @@ class Redemption(models.Model):
     class Meta:
         ordering = ['-timestamp']
 
+
 class Interaction(models.Model):
     TYPE_CHOICES = [('scan', 'Scan'), ('impression', 'Impression'), ('click', 'Click')]
     business = models.ForeignKey(Business, on_delete=models.CASCADE, related_name='interactions')
@@ -184,6 +194,7 @@ class Interaction(models.Model):
     class Meta:
         ordering = ['-timestamp']
 
+
 class Notification(models.Model):
     business = models.ForeignKey(Business, on_delete=models.CASCADE, related_name='notifications')
     title = models.CharField(max_length=255)
@@ -194,6 +205,7 @@ class Notification(models.Model):
 
     class Meta:
         ordering = ['-sent_at']
+
 
 class Review(models.Model):
     business = models.ForeignKey(Business, on_delete=models.CASCADE, related_name='reviews')

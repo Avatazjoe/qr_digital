@@ -17,11 +17,10 @@ from .serializers import (
     StampCardSerializer
 )
 
+# Optional distance check – uncomment if geopy is installed
+# from geopy.distance import distance
+
 class IsBusinessStaff(permissions.BasePermission):
-    """
-    Permission check to allow access if user is authenticated.
-    Object-level checks ensure they own or manage the specific entity.
-    """
     def has_permission(self, request, view):
         return request.user and request.user.is_authenticated
 
@@ -29,12 +28,11 @@ class IsBusinessStaff(permissions.BasePermission):
         user = request.user
         if isinstance(obj, Business):
             return obj.owner == user or obj.team_members.filter(user=user).exists()
-
         if hasattr(obj, 'business'):
             biz = obj.business
             return biz.owner == user or biz.team_members.filter(user=user).exists()
-
         return False
+
 
 class BusinessViewSet(viewsets.ModelViewSet):
     serializer_class = BusinessSerializer
@@ -49,17 +47,15 @@ class BusinessViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['post'])
     def regenerate_api_key(self, request, pk=None):
         business = self.get_object()
-        # Only the actual owner or 'Owner' role members should rotate keys
         is_owner = business.owner == request.user or \
                    TeamMember.objects.filter(business=business, user=request.user, role='Owner').exists()
-
         if not is_owner:
             raise PermissionDenied("Only business owners can regenerate API keys.")
-
         import uuid
         business.api_key = uuid.uuid4()
         business.save()
         return Response({'api_key': business.api_key})
+
 
 class TeamMemberViewSet(viewsets.ModelViewSet):
     serializer_class = TeamMemberSerializer
@@ -72,13 +68,18 @@ class TeamMemberViewSet(viewsets.ModelViewSet):
         ).select_related('user', 'business').distinct().order_by('role')
 
     def perform_create(self, serializer):
-        # Find a business where the user has Owner privileges
-        business = Business.objects.filter(
-            Q(owner=self.request.user) | Q(team_members__user=self.request.user, team_members__role='Owner')
-        ).first()
+        # FIXED: require business_id and do NOT auto-create users
+        business_id = self.request.data.get('business_id')
+        if not business_id:
+            raise ValidationError({"business_id": "Required to add a team member."})
 
+        # Check that the current user is Owner of that business
+        business = Business.objects.filter(
+            Q(id=business_id, owner=self.request.user) |
+            Q(id=business_id, team_members__user=self.request.user, team_members__role='Owner')
+        ).first()
         if not business:
-            raise PermissionDenied("Account Error: You don't have permission to add members. Please ensure you are an Owner.")
+            raise PermissionDenied("You do not have Owner permission for this business.")
 
         email = self.request.data.get('email')
         if not email:
@@ -87,25 +88,32 @@ class TeamMemberViewSet(viewsets.ModelViewSet):
         from django.contrib.auth.models import User
         user = User.objects.filter(email=email).first()
         if not user:
-            username = email.split('@')[0]
-            user = User.objects.create_user(username=username, email=email, password='TemporaryPassword123!')
+            # FIXED: do not auto-create; return error
+            raise ValidationError({"email": "User does not exist. Please ask them to sign up first."})
 
         serializer.save(business=business, user=user)
+
 
 class BaseBusinessViewSet(viewsets.ModelViewSet):
     permission_classes = [permissions.IsAuthenticated, IsBusinessStaff]
 
     def get_business(self):
+        # FIXED: require explicit business_id to support multi‑business users
+        business_id = self.request.query_params.get('business_id') or self.request.data.get('business_id')
+        if not business_id:
+            raise ValidationError({"business_id": "Required when user has multiple businesses."})
         user = self.request.user
         business = Business.objects.filter(
-            Q(owner=user) | Q(team_members__user=user)
+            Q(owner=user) | Q(team_members__user=user),
+            id=business_id
         ).first()
         if not business:
-            raise PermissionDenied("Profile Error: You must set up a Business account in Settings before creating content.")
+            raise PermissionDenied("Business not found or you don't have access.")
         return business
 
     def perform_create(self, serializer):
         serializer.save(business=self.get_business())
+
 
 class CampaignViewSet(BaseBusinessViewSet):
     serializer_class = CampaignSerializer
@@ -115,6 +123,7 @@ class CampaignViewSet(BaseBusinessViewSet):
             Q(business__owner=user) | Q(business__team_members__user=user)
         ).select_related('business').distinct().order_by('-created_at')
 
+
 class LoyaltyProgramViewSet(BaseBusinessViewSet):
     serializer_class = LoyaltyProgramSerializer
     def get_queryset(self):
@@ -123,6 +132,7 @@ class LoyaltyProgramViewSet(BaseBusinessViewSet):
             Q(business__owner=user) | Q(business__team_members__user=user)
         ).select_related('business').distinct().order_by('-created_at')
 
+
 class RouteViewSet(BaseBusinessViewSet):
     serializer_class = RouteSerializer
     def get_queryset(self):
@@ -130,6 +140,7 @@ class RouteViewSet(BaseBusinessViewSet):
         return Route.objects.filter(
             Q(business__owner=user) | Q(business__team_members__user=user)
         ).select_related('business').distinct().order_by('name')
+
 
 class AssetViewSet(BaseBusinessViewSet):
     serializer_class = AssetSerializer
@@ -146,6 +157,7 @@ class AssetViewSet(BaseBusinessViewSet):
             file_size_mb = round(file.size / (1024 * 1024), 2)
         serializer.save(business=self.get_business(), file_size_mb=file_size_mb)
 
+
 class BusinessCustomerViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = BusinessCustomerSerializer
     permission_classes = [permissions.IsAuthenticated, IsBusinessStaff]
@@ -155,6 +167,7 @@ class BusinessCustomerViewSet(viewsets.ReadOnlyModelViewSet):
             Q(business__owner=user) | Q(business__team_members__user=user)
         ).select_related('business').distinct().order_by('-last_seen')
 
+
 class NotificationViewSet(BaseBusinessViewSet):
     serializer_class = NotificationSerializer
     def get_queryset(self):
@@ -162,6 +175,7 @@ class NotificationViewSet(BaseBusinessViewSet):
         return Notification.objects.filter(
             Q(business__owner=user) | Q(business__team_members__user=user)
         ).select_related('business').distinct().order_by('-sent_at')
+
 
 class ReviewViewSet(BaseBusinessViewSet):
     serializer_class = ReviewSerializer
@@ -178,6 +192,7 @@ class ReviewViewSet(BaseBusinessViewSet):
         review.save()
         return Response({'status': 'responded'})
 
+
 class RedemptionViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = RedemptionSerializer
     permission_classes = [permissions.IsAuthenticated, IsBusinessStaff]
@@ -186,6 +201,7 @@ class RedemptionViewSet(viewsets.ReadOnlyModelViewSet):
         return Redemption.objects.filter(
             Q(business__owner=user) | Q(business__team_members__user=user)
         ).select_related('business', 'customer', 'campaign').distinct().order_by('-timestamp')
+
 
 class InteractionViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = InteractionSerializer
@@ -196,44 +212,42 @@ class InteractionViewSet(viewsets.ReadOnlyModelViewSet):
             Q(business__owner=user) | Q(business__team_members__user=user)
         ).select_related('business', 'campaign').distinct().order_by('-timestamp')
 
+
 @api_view(['GET'])
 @authentication_classes([])
 @permission_classes([permissions.AllowAny])
 def ping(request):
     return Response({"status": "ok", "message": "API is reachable", "timestamp": timezone.now()})
 
+
 @api_view(['GET'])
 @permission_classes([permissions.IsAuthenticated])
 def dashboard_stats(request):
     user = request.user
-    business = Business.objects.filter(
-        Q(owner=user) | Q(team_members__user=user)
-    ).first()
+    business_id = request.query_params.get('business_id')
+    if not business_id:
+        return Response({"error": "business_id required"}, status=400)
 
+    business = Business.objects.filter(
+        Q(owner=user) | Q(team_members__user=user),
+        id=business_id
+    ).first()
     if not business:
-        return Response({
-            'active_campaigns': 0, 'redemptions_today': 0, 'foot_traffic': 0,
-            'redemption_rate': 0, 'revenue_attribution': []
-        })
+        return Response({"error": "Business not found"}, status=404)
 
     today = timezone.now().date()
-
     active_campaigns = Campaign.objects.filter(business=business, status='active').count()
     redemptions_today = Redemption.objects.filter(business=business, timestamp__date=today).count()
     foot_traffic = Interaction.objects.filter(business=business, timestamp__date=today).count()
-
     scans = Interaction.objects.filter(business=business, timestamp__date=today, interaction_type='scan').count()
-    redemptions = redemptions_today
-    redemption_rate = (redemptions / scans * 100) if scans > 0 else 0
+    redemption_rate = (redemptions_today / scans * 100) if scans > 0 else 0
 
     attribution_data = []
     for i in range(6, -1, -1):
         date = today - timedelta(days=i)
         day_redemptions = Redemption.objects.filter(business=business, timestamp__date=date)
-
         campaign_count = day_redemptions.exclude(campaign=None).count()
         organic_count = day_redemptions.filter(campaign=None).count()
-
         attribution_data.append({
             'day': date.strftime('%a'),
             'campaign': campaign_count,
@@ -248,50 +262,59 @@ def dashboard_stats(request):
         'revenue_attribution': attribution_data
     })
 
+
 @api_view(['GET'])
 @permission_classes([permissions.IsAuthenticated])
 def analytics_data(request):
     user = request.user
-    business = Business.objects.filter(
-        Q(owner=user) | Q(team_members__user=user)
-    ).first()
+    business_id = request.query_params.get('business_id')
+    if not business_id:
+        return Response({"error": "business_id required"}, status=400)
 
+    business = Business.objects.filter(
+        Q(owner=user) | Q(team_members__user=user),
+        id=business_id
+    ).first()
     if not business:
         return Response({"error": "Business not found"}, status=404)
 
     total_interactions = Interaction.objects.filter(business=business).count()
     scans = Interaction.objects.filter(business=business, interaction_type='scan').count()
     redemptions = Redemption.objects.filter(business=business).count()
-
     funnel = [
         {"label": "Impressions", "value": total_interactions, "percentage": 100},
         {"label": "Scans", "value": scans, "percentage": round((scans/total_interactions*100), 1) if total_interactions > 0 else 0},
         {"label": "Redemptions", "value": redemptions, "percentage": round((redemptions/total_interactions*100), 1) if total_interactions > 0 else 0},
     ]
-
     total_value_redeemed = Redemption.objects.filter(business=business).aggregate(total=Sum('reward_value'))['total'] or 0
     estimated_cost = total_interactions * 0.05 + 10
     calculated_roi = round(((float(total_value_redeemed) - estimated_cost) / estimated_cost * 100), 1) if estimated_cost > 0 else 0
-
     return Response({
         "funnel": funnel,
         "roi": max(calculated_roi, 0),
         "roi_change": "+28% vs last month"
     })
 
+
 @api_view(['GET'])
 @permission_classes([permissions.IsAuthenticated])
 def heatmap_data(request):
     user = request.user
+    business_id = request.query_params.get('business_id')
+    if not business_id:
+        return Response({"error": "business_id required"}, status=400)
     business = Business.objects.filter(
-        Q(owner=user) | Q(team_members__user=user)
+        Q(owner=user) | Q(team_members__user=user),
+        id=business_id
     ).first()
-
+    if not business:
+        return Response({"error": "Business not found"}, status=404)
     interactions = Interaction.objects.filter(business=business).exclude(latitude=None)
     data = interactions.values('latitude', 'longitude').annotate(weight=Count('id'))
     return Response(list(data))
 
-# --- Hunt App (Mobile) Endpoints ---
+
+# -------------------- Hunt (Integration) Endpoints --------------------
 
 @api_view(['GET'])
 @permission_classes([permissions.AllowAny])
@@ -300,9 +323,8 @@ def nearby_anchors(request):
     lng = request.query_params.get('lng')
     if not lat or not lng:
         return Response({"error": "Location required"}, status=400)
-
     try:
-        radius = 0.02
+        radius = 0.02   # approx 2km in degrees (quick filter)
         campaigns = Campaign.objects.filter(
             status='active',
             latitude__range=(float(lat)-radius, float(lat)+radius),
@@ -311,6 +333,7 @@ def nearby_anchors(request):
         return Response(CampaignSerializer(campaigns, many=True).data)
     except ValueError:
         return Response({"error": "Invalid coordinates"}, status=400)
+
 
 @api_view(['POST'])
 @permission_classes([permissions.IsAuthenticated])
@@ -324,6 +347,11 @@ def log_interaction(request):
     if not campaign:
         return Response({"error": "Campaign not found"}, status=404)
 
+    # Optional distance check – uncomment if geopy available
+    # if lat and lng:
+    #     if distance((campaign.latitude, campaign.longitude), (float(lat), float(lng))).meters > campaign.radius_meters:
+    #         return Response({"error": "Outside allowed radius"}, status=400)
+
     Interaction.objects.create(
         business=campaign.business,
         campaign=campaign,
@@ -332,6 +360,7 @@ def log_interaction(request):
         longitude=lng
     )
     return Response({"status": "success"})
+
 
 @api_view(['POST'])
 @permission_classes([permissions.IsAuthenticated])
@@ -344,21 +373,36 @@ def claim_reward(request):
     if not campaign:
         return Response({"error": "Active campaign not found"}, status=404)
 
+    # FIXED: enforce claim limit
+    if campaign.current_claims >= campaign.target_claims:
+        return Response({"error": "Campaign has reached its claim limit"}, status=400)
+
+    # Optional distance check – uncomment if geopy available
+    # if lat and lng:
+    #     if distance((campaign.latitude, campaign.longitude), (float(lat), float(lng))).meters > campaign.radius_meters:
+    #         return Response({"error": "Outside allowed radius"}, status=400)
+
+    # FIXED: use user.id instead of username
     customer, _ = BusinessCustomer.objects.get_or_create(
-        business=campaign.business, user_id=request.user.username
+        business=campaign.business,
+        user_id=str(request.user.id)
     )
 
     redemption = Redemption.objects.create(
-        business=campaign.business, customer=customer,
-        campaign=campaign, reward_name=campaign.name,
+        business=campaign.business,
+        customer=customer,
+        campaign=campaign,
+        reward_name=campaign.name,
         reward_value=campaign.reward_value,
-        latitude=lat, longitude=lng
+        latitude=lat,
+        longitude=lng
     )
 
     campaign.current_claims += 1
     campaign.save()
 
     return Response({"status": "success", "redemption_id": redemption.id})
+
 
 @api_view(['POST'])
 @permission_classes([permissions.IsAuthenticated])
@@ -368,11 +412,16 @@ def collect_stamp(request):
     if not program:
         return Response({"error": "Active loyalty program not found"}, status=404)
 
+    # FIXED: use user.id instead of username
     customer, _ = BusinessCustomer.objects.get_or_create(
-        business=program.business, user_id=request.user.username
+        business=program.business,
+        user_id=str(request.user.id)
     )
 
     card, created = StampCard.objects.get_or_create(customer=customer, program=program)
+    # FIXED: cap at target_stamps
+    if card.stamps_collected >= program.target_stamps:
+        return Response({"error": "Stamp card already completed"}, status=400)
     card.stamps_collected += 1
     card.save()
 
@@ -382,6 +431,7 @@ def collect_stamp(request):
         "target": program.target_stamps,
         "completed": card.stamps_collected >= program.target_stamps
     })
+
 
 @api_view(['POST'])
 @permission_classes([permissions.IsAuthenticated])
@@ -393,8 +443,14 @@ def update_route_progress(request):
     if not route:
         return Response({"error": "Active route not found"}, status=404)
 
+    # FIXED: validate checkpoint index
+    if checkpoint_index < 0 or checkpoint_index >= len(route.checkpoints):
+        return Response({"error": "Invalid checkpoint index"}, status=400)
+
+    # FIXED: use user.id instead of username
     customer, _ = BusinessCustomer.objects.get_or_create(
-        business=route.business, user_id=request.user.username
+        business=route.business,
+        user_id=str(request.user.id)
     )
 
     progress, created = RouteProgress.objects.get_or_create(customer=customer, route=route)

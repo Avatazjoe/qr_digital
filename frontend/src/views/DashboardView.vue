@@ -23,10 +23,11 @@
       <div class="lg:col-span-2 bg-white p-6 rounded-xl shadow-sm border border-gray-100">
         <h3 class="font-semibold text-gray-800 mb-4">Revenue Attribution (Last 7 Days)</h3>
         <div v-if="stats.revenue_attribution && stats.revenue_attribution.length" class="h-64 flex items-end space-x-2">
+          <!-- FIXED: dynamic max value for scaling -->
           <div v-for="day in stats.revenue_attribution" :key="day.day" class="flex-1 flex flex-col items-center space-y-1">
             <div class="w-full flex flex-col justify-end h-48 space-y-1">
-              <div class="bg-primary rounded-t w-full" :style="{ height: Math.min(day.campaign * 10, 100) + '%' }"></div>
-              <div class="bg-gray-300 rounded-b w-full" :style="{ height: Math.min(day.organic * 10, 100) + '%' }"></div>
+              <div class="bg-primary rounded-t w-full" :style="{ height: getBarHeight(day.campaign) + '%' }"></div>
+              <div class="bg-gray-300 rounded-b w-full" :style="{ height: getBarHeight(day.organic) + '%' }"></div>
             </div>
             <span class="text-xs text-gray-500">{{ day.day }}</span>
           </div>
@@ -85,13 +86,13 @@
             <td colspan="4" class="p-8 text-center text-gray-400">No recent redemptions found</td>
           </tr>
         </tbody>
-      </table>
+       </table>
     </div>
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, onMounted, onUnmounted, computed } from 'vue'
 import StatCard from '../components/StatCard.vue'
 import api from '../services/api'
 
@@ -107,6 +108,17 @@ const stats = ref({
 const recentRedemptions = ref([])
 const recentInteractions = ref([])
 let refreshInterval = null
+
+// FIXED: dynamic scaling – find max value across all bars
+const maxValue = computed(() => {
+  if (!stats.value.revenue_attribution.length) return 1
+  const allValues = stats.value.revenue_attribution.flatMap(day => [day.campaign, day.organic])
+  return Math.max(...allValues, 1)
+})
+
+const getBarHeight = (value) => {
+  return (value / maxValue.value) * 100
+}
 
 const formatTime = (dateStr) => {
   if (!dateStr) return ''
@@ -124,8 +136,6 @@ const fetchData = async () => {
     ])
 
     stats.value = statsRes.data
-
-    // Handle paginated or direct array responses
     recentRedemptions.value = (redemptionsRes.data.results || redemptionsRes.data).slice(0, 5)
     recentInteractions.value = (interactionsRes.data.results || interactionsRes.data).slice(0, 5)
   } catch (error) {
@@ -137,7 +147,6 @@ const fetchData = async () => {
 
 onMounted(() => {
   fetchData()
-  // Auto-refresh interactions every 30 seconds
   refreshInterval = setInterval(fetchData, 30000)
 })
 
